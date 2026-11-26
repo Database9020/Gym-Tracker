@@ -8,7 +8,8 @@
 //      * Removing one just hides it; add it back and its history reappears.
 //      * Renaming one starts a fresh history under the new name (the old
 //        entries stay in the database under the old name).
-//  - SETS_PER_EXERCISE controls how many set rows each exercise shows.
+//  - Each exercise shows SETS_PER_EXERCISE set rows by default. To give one
+//    exercise a different number, write it as { name: '...', sets: 3 }.
 //
 // ============================================================================
 
@@ -18,8 +19,8 @@ export const EXERCISES = {
   Arms: [
     'Bicep Curl Machine',
     'Tricep Curl Machine',
-    'Hammer Curl',
-    'Overhead Rope Tricep Extension',
+    'Cable Bar Curl',
+    'Cable Tricep Pullbacks',
   ],
   Chest: [
     'Incline Bench Press Machine',
@@ -35,8 +36,8 @@ export const EXERCISES = {
   ],
   Shoulders: [
     'Shoulder Press Machine',
-    'Lateral Raise Machine',
-    'Reverse Pec Deck',
+    'Standing Lateral Raise Machine',
+    { name: 'Front Plate Raises', sets: 3 },
     'Shrugs',
   ],
   Legs: [
@@ -48,3 +49,10 @@ export const EXERCISES = {
 };
 
 export const BODY_PARTS = Object.keys(EXERCISES);
+
+// [{ name, sets }] for a body part, with the default set count filled in.
+export function exercisesFor(bodyPart) {
+  return (EXERCISES[bodyPart] ?? []).map((e) =>
+    typeof e === 'string' ? { name: e, sets: SETS_PER_EXERCISE } : { sets: SETS_PER_EXERCISE, ...e },
+  );
+}

@@ -44,6 +44,14 @@ export function clearUser() {
   writeLS(WID_KEY, {});
 }
 
+// A missing column means the database hasn't had the latest update script run yet.
+function friendly(error) {
+  if (error?.code === '42703' || /column .* does not exist/i.test(error?.message ?? '')) {
+    return new Error('Database update needed: run supabase/migrations/002_order_notes_half_reps.sql in the Supabase SQL Editor.');
+  }
+  return error;
+}
+
 // Supabase returns at most 1000 rows per request, so page through everything.
 async function fetchAll(build) {
   const size = 1000;
@@ -51,7 +59,7 @@ async function fetchAll(build) {
   const rows = [];
   for (;;) {
     const { data, error } = await build().range(from, from + size - 1);
-    if (error) throw error;
+    if (error) throw friendly(error);
     rows.push(...data);
     if (data.length < size) return rows;
     from += size;
@@ -73,6 +81,16 @@ const setKey = (date, bodyPart, exercise, setNumber) => `${date}|${bodyPart}|${e
 export function queueSet({ date, bodyPart, exercise, setNumber, weight, reps }) {
   outbox[setKey(date, bodyPart, exercise, setNumber)] = {
     date, bodyPart, exercise, setNumber, weight, reps, v: `${Date.now()}-${++seq}`,
+  };
+  writeLS(OUTBOX_KEY, outbox);
+  setStatus('saving');
+  scheduleFlush(500);
+}
+
+// Session-level fields (notes, exercise_order) on the workout row itself.
+export function queueWorkoutField({ date, bodyPart, field, value }) {
+  outbox[`meta|${date}|${bodyPart}|${field}`] = {
+    kind: 'meta', date, bodyPart, field, value, v: `${Date.now()}-${++seq}`,
   };
   writeLS(OUTBOX_KEY, outbox);
   setStatus('saving');
@@ -124,7 +142,9 @@ export async function flush() {
     for (const [k, e] of entries) {
       const workoutId = await ensureWorkout(e.date, e.bodyPart);
       const empty = e.weight == null && e.reps == null;
-      const q = empty
+      const q = e.kind === 'meta'
+        ? supabase.from('workouts').update({ [e.field]: e.value }).eq('id', workoutId)
+        : empty
         ? supabase.from('sets').delete()
             .eq('workout_id', workoutId).eq('exercise', e.exercise).eq('set_number', e.setNumber)
         : supabase.from('sets').upsert(
@@ -175,20 +195,25 @@ const num = (v) => (v == null ? null : Number(v));
 /**
  * Everything the day screen needs for one date + body part:
  *  values: { [exercise]: { [setNumber]: { weight, reps } } }   — this session
- *  last:   { [exercise]: { date, sets: { [setNumber]: { weight, reps } } } } — previous session
+ *  last:   { [exercise]: { date, order, sets: { [setNumber]: { weight, reps } } } } — previous session
+ *  notes:  string, order: { [exercise]: position } — this session
  */
 export async function loadDay(date, bodyPart, exercises) {
   const values = {};
   const last = {};
+  let notes = '';
+  let order = {};
 
   const { data: workout, error } = await supabase
     .from('workouts')
-    .select('id, sets(exercise, set_number, weight_kg, reps)')
+    .select('id, notes, exercise_order, sets(exercise, set_number, weight_kg, reps)')
     .eq('date', date)
     .eq('body_part', bodyPart)
     .maybeSingle();
-  if (error) throw error;
+  if (error) throw friendly(error);
   if (workout) {
+    notes = workout.notes ?? '';
+    order = workout.exercise_order ?? {};
     workoutIds[`${date}|${bodyPart}`] = workout.id;
     writeLS(WID_KEY, workoutIds);
     for (const s of workout.sets) {
@@ -200,7 +225,7 @@ export async function loadDay(date, bodyPart, exercises) {
   const history = await fetchAll(() =>
     supabase
       .from('sets')
-      .select('exercise, set_number, weight_kg, reps, workouts!inner(date)')
+      .select('exercise, set_number, weight_kg, reps, workouts!inner(date, exercise_order)')
       .in('exercise', exercises)
       .lt('workouts.date', date)
       .gte('workouts.date', addDays(date, -365)),
@@ -208,7 +233,9 @@ export async function loadDay(date, bodyPart, exercises) {
   for (const s of history) {
     const d = s.workouts.date;
     const cur = last[s.exercise];
-    if (!cur || d > cur.date) last[s.exercise] = { date: d, sets: {} };
+    if (!cur || d > cur.date) {
+      last[s.exercise] = { date: d, order: s.workouts.exercise_order?.[s.exercise] ?? null, sets: {} };
+    }
     if (last[s.exercise].date === d) {
       last[s.exercise].sets[s.set_number] = { weight: num(s.weight_kg), reps: num(s.reps) };
     }
@@ -216,11 +243,15 @@ export async function loadDay(date, bodyPart, exercises) {
 
   // Unsynced local edits win over what the server has.
   for (const e of Object.values(outbox)) {
-    if (e.date === date && e.bodyPart === bodyPart) {
+    if (e.date !== date || e.bodyPart !== bodyPart) continue;
+    if (e.kind === 'meta') {
+      if (e.field === 'notes') notes = e.value ?? '';
+      if (e.field === 'exercise_order') order = e.value ?? {};
+    } else {
       (values[e.exercise] ??= {})[e.setNumber] = { weight: e.weight, reps: e.reps };
     }
   }
-  return { values, last };
+  return { values, last, notes, order };
 }
 
 /** Body parts that already have a workout on this date. */
@@ -230,17 +261,19 @@ export async function bodyPartsOn(date) {
   return data.map((r) => r.body_part);
 }
 
-/** All sessions for a body part, oldest first: [{ date, sets: [{exercise, setNumber, weight, reps}] }] */
+/** All sessions for a body part, oldest first: [{ date, notes, order, sets: [{exercise, setNumber, weight, reps}] }] */
 export async function loadProgress(bodyPart) {
   const rows = await fetchAll(() =>
     supabase
       .from('workouts')
-      .select('date, sets(exercise, set_number, weight_kg, reps)')
+      .select('date, notes, exercise_order, sets(exercise, set_number, weight_kg, reps)')
       .eq('body_part', bodyPart)
       .order('date', { ascending: true }),
   );
   return rows.map((w) => ({
     date: w.date,
+    notes: w.notes ?? '',
+    order: w.exercise_order ?? {},
     sets: w.sets.map((s) => ({
       exercise: s.exercise, setNumber: s.set_number, weight: num(s.weight_kg), reps: num(s.reps),
     })),

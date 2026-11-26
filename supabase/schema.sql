@@ -8,6 +8,8 @@ create table if not exists public.workouts (
   user_id     uuid not null default auth.uid() references auth.users (id) on delete cascade,
   date        date not null,
   body_part   text not null,
+  notes       text,
+  exercise_order jsonb not null default '{}'::jsonb,
   created_at  timestamptz not null default now(),
   unique (user_id, date, body_part)
 );
@@ -21,7 +23,7 @@ create table if not exists public.sets (
   exercise    text not null,
   set_number  smallint not null check (set_number between 1 and 20),
   weight_kg   numeric(6,2) check (weight_kg >= 0),
-  reps        smallint check (reps >= 0),
+  reps        numeric(5,2) check (reps >= 0),
   updated_at  timestamptz not null default now(),
   unique (workout_id, exercise, set_number)
 );

@@ -3,7 +3,7 @@
 A personal workout tracker. It's an installable PWA built with Vite and vanilla JS, uses Supabase for storage and sign-in, and deploys on Netlify.
 
 - **Edit exercises:** `src/config/exercises.js`
-- **Database schema:** `supabase/schema.sql`
+- **Database schema:** `supabase/schema.sql` for a fresh setup. Run any updates in `supabase/migrations/` in number order.
 
 ## One-time setup
 

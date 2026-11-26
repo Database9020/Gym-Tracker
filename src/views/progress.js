@@ -1,7 +1,7 @@
 import {
   Chart, LineController, LineElement, PointElement, LinearScale, CategoryScale, Filler, Tooltip,
 } from 'chart.js';
-import { EXERCISES, BODY_PARTS } from '../config/exercises.js';
+import { BODY_PARTS, exercisesFor } from '../config/exercises.js';
 import { loadProgress } from '../lib/data.js';
 import { addDays, todayKey, fmtShort, fmtFull } from '../lib/dates.js';
 import { icons, esc } from '../ui/icons.js';
@@ -34,6 +34,10 @@ const kg = (n) => `${Math.round(n * 10) / 10}`.replace(/\B(?=(\d{3})+(?!\d))/g, 
 const valid = (s) => s.weight != null && s.reps != null && s.reps > 0;
 const epley = (w, r) => w * (1 + r / 30);
 
+const ordinal = (n) => `${n}${['th', 'st', 'nd', 'rd'][n % 100 >> 3 ^ 1 && n % 10] || 'th'}`;
+const doneLine = (p) => (p.order ? [`Done ${ordinal(p.order)}`] : []);
+const doneHtml = (p) => (p.order ? ` · done ${ordinal(p.order)}` : '');
+
 // ---- Aggregation (empty / half-filled sets are ignored everywhere) ----
 function volumeSeries(sessions) {
   return sessions
@@ -44,6 +48,7 @@ function volumeSeries(sessions) {
         value: sets.reduce((sum, x) => sum + x.weight * x.reps, 0),
         sets: sets.length,
         exercises: new Set(sets.map((x) => x.exercise)).size,
+        notes: s.notes,
       };
     })
     .filter((p) => p.sets > 0);
@@ -57,10 +62,10 @@ function exerciseSeries(sessions, exercise, metric) {
     let best;
     if (metric === 'e1rm') {
       best = sets.reduce((a, b) => (epley(b.weight, b.reps) > epley(a.weight, a.reps) ? b : a));
-      out.push({ date: s.date, value: epley(best.weight, best.reps), weight: best.weight, reps: best.reps });
+      out.push({ date: s.date, value: epley(best.weight, best.reps), weight: best.weight, reps: best.reps, order: s.order?.[exercise] });
     } else {
       best = sets.reduce((a, b) => (b.weight > a.weight || (b.weight === a.weight && b.reps > a.reps) ? b : a));
-      out.push({ date: s.date, value: best.weight, weight: best.weight, reps: best.reps });
+      out.push({ date: s.date, value: best.weight, weight: best.weight, reps: best.reps, order: s.order?.[exercise] });
     }
   }
   return out;
@@ -210,7 +215,7 @@ export async function renderProgress(app) {
     const from = days ? addDays(todayKey(), -days) : null;
     const inRange = from ? sessions.filter((s) => s.date >= from) : sessions;
 
-    const exercises = EXERCISES[bodyPart] ?? [];
+    const exercises = exercisesFor(bodyPart).map((e) => e.name);
     const vol = volumeSeries(inRange);
     const metricLabel = metric === 'e1rm' ? 'Estimated 1 rep max' : 'Heaviest weight';
 
@@ -241,8 +246,9 @@ export async function renderProgress(app) {
         fill: true,
         detail: out.querySelector('#vol-d'),
         tooltipLines: (p) => ({
-          lines: [`${kg(p.value)} kg total`, `${p.sets} sets · ${p.exercises} exercises`],
-          html: `${fmtFull(p.date)} · <b>${kg(p.value)} kg</b> · ${p.sets} sets`,
+          lines: [`${kg(p.value)} kg total`, `${p.sets} sets · ${p.exercises} exercises`, ...(p.notes ? ['Has notes'] : [])],
+          html: `${fmtFull(p.date)} · <b>${kg(p.value)} kg</b> · ${p.sets} sets`
+            + (p.notes ? `<div class="point-note">“${esc(p.notes)}”</div>` : ''),
         }),
       }));
     }
@@ -259,12 +265,12 @@ export async function renderProgress(app) {
         detail: slot.querySelector('.point-detail'),
         tooltipLines: (p) => metric === 'e1rm'
           ? {
-              lines: [`Est. 1RM ${kg(p.value)} kg`, `Best set ${kg(p.weight)} kg × ${p.reps}`],
-              html: `${fmtFull(p.date)} · <b>${kg(p.value)} kg</b> e1RM · from ${kg(p.weight)} × ${p.reps}`,
+              lines: [`Est. 1RM ${kg(p.value)} kg`, `Best set ${kg(p.weight)} kg × ${p.reps}`, ...doneLine(p)],
+              html: `${fmtFull(p.date)} · <b>${kg(p.value)} kg</b> e1RM · from ${kg(p.weight)} × ${p.reps}${doneHtml(p)}`,
             }
           : {
-              lines: [`${kg(p.weight)} kg × ${p.reps} reps`],
-              html: `${fmtFull(p.date)} · <b>${kg(p.weight)} kg</b> × ${p.reps}`,
+              lines: [`${kg(p.weight)} kg × ${p.reps} reps`, ...doneLine(p)],
+              html: `${fmtFull(p.date)} · <b>${kg(p.weight)} kg</b> × ${p.reps}${doneHtml(p)}`,
             },
       }));
     });

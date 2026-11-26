@@ -1,7 +1,7 @@
-import { EXERCISES, BODY_PARTS, SETS_PER_EXERCISE } from '../config/exercises.js';
+import { BODY_PARTS, exercisesFor } from '../config/exercises.js';
 import { weekdayOf, fmtFull, fmtShort, DAY_NAMES } from '../lib/dates.js';
 import {
-  loadDay, queueSet, sync, getStatus, bodyPartsOn,
+  loadDay, queueSet, queueWorkoutField, sync, getStatus, bodyPartsOn,
   cachedDayPreference, getDayPreference, setDayPreference,
 } from '../lib/data.js';
 import { startTimer } from '../ui/timer.js';
@@ -14,15 +14,18 @@ function parseWeight(v) {
   return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
 }
 function parseReps(v) {
-  const n = parseInt(v, 10);
-  return Number.isFinite(n) && n >= 0 ? n : null;
+  const n = parseFloat(String(v).replace(',', '.'));
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
 }
+
+const ordinal = (n) => `${n}${['th', 'st', 'nd', 'rd'][n % 100 >> 3 ^ 1 && n % 10] || 'th'}`;
 
 export async function renderDay(app, date) {
   const weekday = weekdayOf(date);
   let bodyPart = cachedDayPreference(weekday);
   let loadToken = 0;
   let userPicked = false;
+  let order = {};
 
   app.innerHTML = `
     <main class="page">
@@ -70,23 +73,37 @@ export async function renderDay(app, date) {
       list.innerHTML = `<div class="empty-state">Choose a body part to begin.</div>`;
       return;
     }
-    const exercises = EXERCISES[bodyPart] ?? [];
+    const exercises = exercisesFor(bodyPart);
     list.innerHTML = `<div class="loading">Loading…</div>`;
     let data;
     try {
-      data = await loadDay(date, bodyPart, exercises);
+      data = await loadDay(date, bodyPart, exercises.map((e) => e.name));
     } catch (err) {
       console.error(err);
-      if (token === loadToken) list.innerHTML = `<div class="empty-state">Couldn't load. Check your connection.</div>`;
+      if (token === loadToken) {
+        const msg = /Database update/.test(err?.message) ? esc(err.message) : "Couldn't load. Check your connection.";
+        list.innerHTML = `<div class="empty-state">${msg}</div>`;
+      }
       return;
     }
     if (token !== loadToken) return;
+    order = { ...data.order };
 
+    const positions = exercises.map((_, i) => i + 1);
     list.innerHTML = exercises
-      .map((ex) => {
+      .map(({ name: ex, sets }) => {
         const cur = data.values[ex] ?? {};
         const last = data.last[ex];
-        const rows = Array.from({ length: SETS_PER_EXERCISE }, (_, i) => {
+        const lastOrder = last?.order ? ` · done ${ordinal(last.order)}` : '';
+        const orderSelect = `
+          <label class="order-pick">
+            <span>Order</span>
+            <select data-order-ex="${esc(ex)}" aria-label="Order ${esc(ex)} was done in">
+              <option value="">–</option>
+              ${positions.map((n) => `<option value="${n}"${order[ex] === n ? ' selected' : ''}>${n}</option>`).join('')}
+            </select>
+          </label>`;
+        const rows = Array.from({ length: sets }, (_, i) => {
           const n = i + 1;
           const v = cur[n] ?? {};
           const p = last?.sets[n] ?? {};
@@ -100,21 +117,30 @@ export async function renderDay(app, date) {
                 aria-label="${esc(ex)} set ${n} weight in kg"
                 placeholder="${p.weight != null ? fmtNum(p.weight) : 'kg'}" value="${w}" />
               <input class="num${r ? ' filled' : ''}" data-ex="${esc(ex)}" data-set="${n}" data-f="reps"
-                type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" enterkeyhint="next"
+                type="text" inputmode="decimal" autocomplete="off" enterkeyhint="next"
                 aria-label="${esc(ex)} set ${n} reps"
                 placeholder="${p.reps != null ? fmtNum(p.reps) : 'reps'}" value="${r}" />
             </div>`;
         }).join('');
         return `
           <article class="card">
-            <h2>${esc(ex)}</h2>
-            <div class="meta">${last ? `Last time <b>${fmtShort(last.date)}</b> — beat the faded numbers` : 'First session — no history yet'}</div>
+            <div class="card-head">
+              <h2>${esc(ex)}</h2>
+              ${orderSelect}
+            </div>
+            <div class="meta">${last ? `Last time <b>${fmtShort(last.date)}</b>${lastOrder} — beat the faded numbers` : 'First session — no history yet'}</div>
             <div class="divider"></div>
             <div class="set-head"><span></span><span>Weight kg</span><span>Reps</span></div>
             ${rows}
           </article>`;
       })
-      .join('');
+      .join('') + `
+      <article class="card notes-card">
+        <h2>Notes</h2>
+        <div class="meta">Anything worth remembering about today's session</div>
+        <div class="divider"></div>
+        <textarea class="notes" rows="4" placeholder="e.g. Felt sick today, had a cold">${esc(data.notes)}</textarea>
+      </article>`;
   }
 
   // ---- Autosave ----
@@ -146,6 +172,43 @@ export async function renderDay(app, date) {
     save(input);
     if (input.dataset.f === 'reps' && parseReps(input.value) != null) startTimer();
   });
+  // ---- Exercise order (1st, 2nd…). Picking a number already in use swaps the two. ----
+  list.addEventListener('change', (e) => {
+    const sel = e.target.closest('[data-order-ex]');
+    if (!sel) return;
+    const ex = sel.dataset.orderEx;
+    const n = sel.value ? Number(sel.value) : null;
+    const prev = order[ex] ?? null;
+    const clash = Object.keys(order).find((other) => other !== ex && order[other] === n);
+    if (clash) {
+      if (prev) order[clash] = prev;
+      else delete order[clash];
+      const other = [...list.querySelectorAll('[data-order-ex]')].find((x) => x.dataset.orderEx === clash);
+      if (other) other.value = prev ? String(prev) : '';
+    }
+    if (n) order[ex] = n;
+    else delete order[ex];
+    queueWorkoutField({ date, bodyPart, field: 'exercise_order', value: { ...order } });
+  });
+
+  // ---- Notes ----
+  let notesTimer = null;
+  const saveNotes = (textarea) => {
+    clearTimeout(notesTimer);
+    notesTimer = null;
+    queueWorkoutField({ date, bodyPart, field: 'notes', value: textarea.value.trim() ? textarea.value : null });
+  };
+  list.addEventListener('input', (e) => {
+    const t = e.target.closest('.notes');
+    if (!t) return;
+    clearTimeout(notesTimer);
+    notesTimer = setTimeout(() => saveNotes(t), 800);
+  });
+  list.addEventListener('focusout', (e) => {
+    const t = e.target.closest('.notes');
+    if (t && notesTimer) saveNotes(t);
+  });
+
   // "Next" on the keyboard moves to the following box.
   list.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
@@ -160,6 +223,8 @@ export async function renderDay(app, date) {
 
   // Save any edits still waiting on the debounce (before switching body part or leaving).
   function flushPending() {
+    const notes = list.querySelector('.notes');
+    if (notes && notesTimer) saveNotes(notes);
     list.querySelectorAll('.num').forEach((input) => {
       const key = `${input.dataset.ex}|${input.dataset.set}`;
       if (!timers.has(key)) return;

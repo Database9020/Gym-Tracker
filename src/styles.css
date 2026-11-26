@@ -494,3 +494,75 @@ select option { background: #1a1314; color: var(--text); font-family: var(--sans
 .notice code { color: var(--gold); }
 
 .loading { text-align: center; color: var(--text-3); padding: 40px 0; font-size: 14px; letter-spacing: 0.1em; }
+
+/* ---------- Exercise order picker ---------- */
+.card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.card-head h2 { flex: 1; min-width: 0; padding-top: 6px; }
+.order-pick {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.order-pick span {
+  font-size: 9px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.order-pick select {
+  width: 64px;
+  min-height: 44px;
+  height: 44px;
+  padding: 0 22px 0 0;
+  border-radius: 11px;
+  border-color: var(--gold-faint);
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: 20px;
+  color: var(--gold);
+  text-align: center;
+  text-align-last: center;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.4);
+}
+.order-pick::after {
+  content: '';
+  position: absolute;
+  right: 11px;
+  bottom: 18px;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid var(--gold);
+  border-bottom: 1.5px solid var(--gold);
+  transform: rotate(45deg);
+  pointer-events: none;
+  opacity: 0.7;
+}
+
+/* ---------- Session notes ---------- */
+.notes {
+  display: block;
+  width: 100%;
+  min-height: 110px;
+  margin-top: 8px;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(122, 15, 26, 0.55);
+  background: var(--bg-input);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 16px;
+  line-height: 1.5;
+  resize: vertical;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.45);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+.notes::placeholder { color: rgba(242, 236, 230, 0.24); }
+.notes:focus {
+  outline: none;
+  border-color: var(--crimson);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.45), 0 0 0 3px rgba(163, 20, 42, 0.28), 0 0 18px rgba(163, 20, 42, 0.35);
+}
+.point-note { margin-top: 4px; font-style: italic; color: var(--text-2); }
